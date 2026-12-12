@@ -53,3 +53,21 @@ class DecisionIn(BaseModel):
 
 class CommandIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+
+
+class EmailProposalIn(BaseModel):
+    to: str | None = Field(default=None, max_length=320)
+    proposal_id: str | None = Field(default=None, max_length=80)
+
+    @field_validator("to")
+    @classmethod
+    def clean_recipient(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        local, separator, domain = cleaned.partition("@")
+        if not separator or not local or "." not in domain or " " in cleaned:
+            raise ValueError("A valid recipient email address is required")
+        return cleaned

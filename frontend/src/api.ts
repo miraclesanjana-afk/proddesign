@@ -1,4 +1,5 @@
 import type {
+  EmailProposalResult,
   Meta,
   Project,
   ProjectDetail,
@@ -57,6 +58,11 @@ export const api = {
     request<{ reply: string; run: RunDetail }>(`/runs/${runId}/commands`, {
       method: "POST",
       body: JSON.stringify({ text }),
+    }),
+  emailProposal: (runId: string, payload: { to?: string | null; proposal_id?: string | null }) =>
+    request<EmailProposalResult>(`/runs/${runId}/email-proposal`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   artifact: async (runId: string, name: string): Promise<string> => {
     const response = await fetch(`${BASE}/runs/${runId}/artifacts/${name}`);

@@ -14,7 +14,8 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Str
 
 from .orchestrator import STAGES
 from .runtime import AGENT_META
-from .schemas import CommandIn, DecisionIn, ProjectIn, SourceIn
+from .mailer import build_proposal_message, send_message
+from .schemas import CommandIn, DecisionIn, EmailProposalIn, ProjectIn, SourceIn
 
 router = APIRouter(prefix="/api")
 
@@ -239,6 +240,83 @@ async def command(run_id: str, payload: CommandIn, request: Request) -> dict[str
         return await services.orchestrator.command(run_id, payload.text)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Run not found") from exc
+
+
+@router.post("/runs/{run_id}/email-proposal")
+def email_proposal(run_id: str, payload: EmailProposalIn, request: Request) -> dict[str, Any]:
+    """Email a run's proposal (accepted/recommended/requested) to a recipient."""
+    services = _services(request)
+    run = services.db.get_run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    state = run["state"]
+    proposals = state.get("proposals") or []
+    if not proposals:
+        raise HTTPException(status_code=409, detail="No proposals have been generated for this run yet")
+
+    def _choose() -> dict[str, Any]:
+        if payload.proposal_id:
+            match = next((p for p in proposals if p.get("id") == payload.proposal_id), None)
+            if match:
+                return match
+        accepted = next(
+            (p for p in proposals if p.get("id") == state.get("accepted_proposal_id")), None
+        )
+        if accepted:
+            return accepted
+        recommended = next((p for p in proposals if p.get("recommended")), None)
+        return recommended or proposals[0]
+
+    proposal = _choose()
+    estimate = next(
+        (e for e in state.get("estimates", []) if e.get("proposal_id") == proposal.get("id")), None
+    )
+
+    # Attach the summary bundle when the run has produced those artifacts.
+    artifact_names = {item["name"] for item in services.db.list_artifacts(run_id)}
+    attachments: list[tuple[str, bytes]] = []
+    for name in ("summary.md", "strategy/proposals.md", "strategy/recommendation.md"):
+        if name in artifact_names:
+            try:
+                path, _kind = _artifact_path(request, run_id, name)
+                attachments.append((name, path.read_bytes()))
+            except HTTPException:
+                continue
+
+    settings = services.settings
+    recipient = payload.to or settings.mail_to
+    message = build_proposal_message(
+        settings,
+        recipient=recipient,
+        project_name=state.get("project_name") or "AgentForge project",
+        run_id=run_id,
+        proposal=proposal,
+        estimate=estimate,
+        recommendation_note=state.get("recommendation_note") or "",
+        attachments=attachments,
+    )
+    result = send_message(settings, message, run_id)
+    event_type = {"sent": "mail.sent", "saved": "mail.saved", "failed": "mail.failed"}[result["status"]]
+    services.orchestrator._emit_raw(  # noqa: SLF001 - same-package internal helper
+        run_id,
+        event_type,
+        {
+            "to": recipient,
+            "status": result["status"],
+            "detail": result["detail"],
+            "proposal_id": proposal.get("id"),
+            "proposal_name": proposal.get("name"),
+        },
+    )
+    return {
+        "status": result["status"],
+        "detail": result["detail"],
+        "to": recipient,
+        "proposal_id": proposal.get("id"),
+        "proposal_name": proposal.get("name"),
+        "attachments": [Path(name).name for name, _content in attachments],
+        "outbox_path": result.get("outbox_path"),
+    }
 
 
 # ------------------------------------------------------------------- artifacts

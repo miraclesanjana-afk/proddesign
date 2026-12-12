@@ -1,4 +1,4 @@
-import { ArrowUp, Binary, CircleDollarSign, Clock, Hand, Loader2 } from "lucide-react";
+import { ArrowUp, Binary, CircleDollarSign, Clock, Hand, Loader2, Mail } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNow } from "../hooks";
@@ -11,10 +11,78 @@ import {
   percent,
   timestamp,
 } from "../lib/format";
-import type { AgentId, Gate, RunDetail, RunEvent } from "../types";
+import type { AgentId, EmailProposalResult, Gate, RunDetail, RunEvent } from "../types";
 import { ProgressBar, SectionLabel } from "./ui";
 
 type Decide = (action: "accept" | "revise" | "reject", proposalId?: string, note?: string) => void;
+
+type SendProposal = (email: string, proposalId?: string) => Promise<EmailProposalResult>;
+
+function EmailControls({ onSend }: { onSend: (email: string) => Promise<EmailProposalResult> }) {
+  const [email, setEmail] = useState("miraclesanjana@gmail.com");
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: "ok" | "warn" | "error"; text: string } | null>(null);
+
+  const submit = async () => {
+    const recipient = email.trim();
+    if (!recipient || busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await onSend(recipient);
+      if (result.status === "sent") {
+        setFeedback({ kind: "ok", text: `Sent “${result.proposal_name ?? "proposal"}” to ${result.to}.` });
+      } else if (result.status === "saved") {
+        setFeedback({ kind: "warn", text: `SMTP not configured — saved to outbox instead of sending to ${result.to}.` });
+      } else {
+        setFeedback({ kind: "error", text: `Delivery failed (${result.detail}) — saved to outbox instead.` });
+      }
+    } catch (err) {
+      setFeedback({ kind: "error", text: err instanceof Error ? err.message : "Could not send the proposal email." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-3 border-t border-white/[0.06] pt-3">
+      <div className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wider text-muted">
+        <Mail size={10} />
+        Email this proposal
+      </div>
+      <div className="mt-2 flex items-center gap-1.5">
+        <input
+          type="email"
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          disabled={busy}
+          aria-label="Proposal recipient email"
+          className="min-w-0 flex-1 rounded-lg border border-white/10 bg-canvas/60 px-2 py-1.5 text-[10px] outline-none transition focus:border-strategy/60 disabled:opacity-50"
+        />
+        <button
+          onClick={() => void submit()}
+          disabled={busy || !email.trim()}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-strategy px-2.5 py-1.5 text-[10px] font-semibold text-white transition hover:brightness-110 disabled:opacity-40"
+        >
+          {busy ? <Loader2 size={11} className="animate-spin" /> : <Mail size={11} />}
+          {busy ? "Sending…" : "Send"}
+        </button>
+      </div>
+      {feedback && (
+        <p
+          className={classNames(
+            "mt-2 rounded-lg border px-2 py-1.5 text-[9px] leading-relaxed",
+            feedback.kind === "ok" && "border-eng/40 bg-eng/10 text-eng",
+            feedback.kind === "warn" && "border-hitl/40 bg-hitl/10 text-hitl",
+            feedback.kind === "error" && "border-red-500/40 bg-red-500/10 text-red-300",
+          )}
+        >
+          {feedback.text}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function Stat({
   icon: Icon,
@@ -110,7 +178,17 @@ function TokenTracker({ run }: { run: RunDetail | null }) {
   );
 }
 
-function GateCard({ gate, onDecide, busy }: { gate: Gate; onDecide: Decide; busy: boolean }) {
+function GateCard({
+  gate,
+  onDecide,
+  busy,
+  onSendProposal,
+}: {
+  gate: Gate;
+  onDecide: Decide;
+  busy: boolean;
+  onSendProposal: SendProposal;
+}) {
   const initial = gate.options.find((option) => option.recommended)?.id ?? gate.options[0]?.id ?? "";
   const [selected, setSelected] = useState(initial);
   const [note, setNote] = useState("");
@@ -206,6 +284,10 @@ function GateCard({ gate, onDecide, busy }: { gate: Gate; onDecide: Decide; busy
           Reject
         </button>
       </div>
+
+      {gate.id === "gate_proposal" && (
+        <EmailControls onSend={(email) => onSendProposal(email, option?.id)} />
+      )}
     </div>
   );
 }
@@ -272,6 +354,15 @@ function describe(event: RunEvent): Entry | null {
       return entry("orchestrator", `You: ${payload.text}`);
     case "command.reply":
       return entry("orchestrator", String(payload.message ?? ""));
+    case "mail.sent":
+      return entry(
+        "orchestrator",
+        `Proposal emailed to ${payload.to} · ${payload.proposal_name ?? payload.proposal_id ?? ""}`,
+      );
+    case "mail.saved":
+      return entry("orchestrator", `Proposal saved to outbox (SMTP not configured) · ${payload.to ?? ""}`);
+    case "mail.failed":
+      return entry("orchestrator", `Proposal email failed · ${payload.detail ?? "unknown error"}`);
     default:
       return null;
   }
@@ -382,10 +473,11 @@ interface Props {
   events: RunEvent[];
   onDecide: Decide;
   onCommand: (text: string) => Promise<void> | void;
+  onSendProposal: SendProposal;
   busy: boolean;
 }
 
-export function HitlPanel({ run, events, onDecide, onCommand, busy }: Props) {
+export function HitlPanel({ run, events, onDecide, onCommand, onSendProposal, busy }: Props) {
   const awaiting = run?.status === "awaiting_decision";
   return (
     <aside className="flex w-full shrink-0 flex-col border-t border-white/[0.06] bg-layer/60 xl:h-full xl:w-[370px] xl:border-l xl:border-t-0">
@@ -415,7 +507,14 @@ export function HitlPanel({ run, events, onDecide, onCommand, busy }: Props) {
       <TokenTracker run={run} />
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {run?.gate && <GateCard gate={run.gate} onDecide={onDecide} busy={busy} />}
+        {run?.gate && (
+          <GateCard gate={run.gate} onDecide={onDecide} busy={busy} onSendProposal={onSendProposal} />
+        )}
+        {(run?.status === "completed" || run?.gate?.id === "gate_demo") && (
+          <div className="m-3 rounded-xl border border-white/10 bg-canvas/40 p-3">
+            <EmailControls onSend={(email) => onSendProposal(email)} />
+          </div>
+        )}
         <Ledger events={events} run={run} />
       </div>
 

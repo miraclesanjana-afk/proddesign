@@ -228,6 +228,16 @@ export interface ProjectDetail extends Project {
   }[];
 }
 
+export interface EmailProposalResult {
+  status: "sent" | "saved" | "failed";
+  detail: string;
+  to: string;
+  proposal_id: string | null;
+  proposal_name: string | null;
+  attachments: string[];
+  outbox_path: string | null;
+}
+
 export interface Meta {
   agents: Record<string, { name: string; role: string; accent: string }>;
   stages: { id: string; title: string; agent: AgentId }[];

@@ -1,5 +1,5 @@
 import { AlertTriangle, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { AgentSidebar } from "./components/AgentSidebar";
 import { CenterStage } from "./components/CenterStage";
@@ -81,6 +81,17 @@ export default function App() {
   const runId = run?.id ?? null;
   const runStatus = run?.status ?? null;
 
+  const demoAutoSwitchedFor = useRef<string | null>(null);
+
+  // Show the demo as soon as it exists (once per run), so finishing a
+  // proposal acceptance never leaves the user staring at the graph tab.
+  useEffect(() => {
+    if (run?.demo && demoAutoSwitchedFor.current !== run.id) {
+      demoAutoSwitchedFor.current = run.id;
+      setTab("mockup");
+    }
+  }, [run?.demo, run?.id]);
+
   useEffect(() => {
     if (!runId || !runStatus || !["queued", "running", "awaiting_decision"].includes(runStatus)) return;
     const timer = window.setInterval(() => {
@@ -138,6 +149,11 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSendProposal = async (email: string, proposalId?: string) => {
+    if (!run) throw new Error("No active run to email a proposal from.");
+    return api.emailProposal(run.id, { to: email, proposal_id: proposalId ?? null });
   };
 
   const handleCommand = async (text: string) => {
@@ -216,6 +232,7 @@ export default function App() {
           events={events}
           onDecide={(action, proposalId, note) => void handleDecide(action, proposalId, note)}
           onCommand={handleCommand}
+          onSendProposal={handleSendProposal}
           busy={busy}
         />
       </div>

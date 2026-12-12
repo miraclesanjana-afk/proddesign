@@ -36,6 +36,19 @@ def _env_bool(name: str, default: bool) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env_int(name: str, default: int) -> int:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    try:
+        return int(value.strip())
+    except (ValueError, AttributeError):
+        return default
+
+
+_DEFAULT_MAIL_ADDRESS = "miraclesanjana@gmail.com"
+
+
 @dataclass(frozen=True)
 class Settings:
     root: Path = ROOT
@@ -48,6 +61,19 @@ class Settings:
         default_factory=lambda: os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     )
     openai_model: str = field(default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o-mini"))
+    # Email (proposal delivery). Password is a Gmail App Password; spaces are
+    # stripped because Google displays it in groups of four characters.
+    smtp_host: str = field(default_factory=lambda: os.getenv("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com")
+    smtp_port: int = field(default_factory=lambda: _env_int("SMTP_PORT", 587))
+    smtp_user: str = field(
+        default_factory=lambda: (os.getenv("SMTP_USER") or os.getenv("MAIL_FROM") or _DEFAULT_MAIL_ADDRESS).strip()
+    )
+    smtp_password: str = field(default_factory=lambda: "".join(os.getenv("SMTP_PASSWORD", "").split()))
+    mail_from: str = field(
+        default_factory=lambda: (os.getenv("MAIL_FROM") or os.getenv("SMTP_USER") or _DEFAULT_MAIL_ADDRESS).strip()
+    )
+    mail_to: str = field(default_factory=lambda: (os.getenv("MAIL_TO") or _DEFAULT_MAIL_ADDRESS).strip())
+    mail_enabled: bool = field(default_factory=lambda: _env_bool("AGENTFORGE_MAIL_ENABLED", True))
     cors_origins_raw: str = field(
         default_factory=lambda: os.getenv(
             "AGENTFORGE_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
@@ -66,6 +92,19 @@ class Settings:
     @property
     def cors_origins(self) -> list[str]:
         return [item.strip() for item in self.cors_origins_raw.split(",") if item.strip()]
+
+    @property
+    def smtp_use_ssl(self) -> bool:
+        """Port 465 uses implicit TLS; other ports use STARTTLS."""
+        return self.smtp_port == 465
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.mail_enabled and self.smtp_user and "".join(self.smtp_password.split()))
+
+    @property
+    def outbox_dir(self) -> Path:
+        return self.data_dir / "outbox"
 
     @property
     def llm_live(self) -> bool:

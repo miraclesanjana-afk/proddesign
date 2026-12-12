@@ -28,7 +28,11 @@ function TabButton({
     >
       <Icon size={12} />
       {label}
-      {badge && <span className="h-1.5 w-1.5 rounded-full bg-eng shadow-[0_0_6px_#10B981]" />}
+      {badge && (
+        <span className="rounded-full bg-eng/20 px-1.5 py-px text-[8px] font-semibold uppercase tracking-wide text-eng">
+          Demo ready
+        </span>
+      )}
     </button>
   );
 }

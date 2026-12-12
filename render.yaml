@@ -1,0 +1,29 @@
+# Render Blueprint — deploy AgentForge from this repo:
+#   Render Dashboard > New > Blueprint > connect this repository.
+# Requires the paid "starter" plan + persistent disk so the SQLite database
+# and generated artifacts in /app/data survive restarts/redeploys.
+# WARNING: the app has no authentication (single-user local tool per README).
+# Only deploy publicly if you accept that anyone with the URL can use it.
+services:
+  - type: web
+    name: agentforge
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    disk:
+      name: agentforge-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: AGENTFORGE_DATA_DIR
+        value: /app/data
+      - key: AGENTFORGE_AUTO_SEED
+        value: "true"
+      - key: AGENTFORGE_LLM_MODE
+        value: mock
+      # Optional: set AGENTFORGE_LLM_MODE=live and provide these for live LLM mode
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
